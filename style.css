@@ -1,0 +1,2810 @@
+@font-face {
+    font-family: 'CustomHeader';
+    src: url('fonts/SSN2526-SemiBold.ttf') format('truetype');
+    font-weight: normal;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'CustomText';
+    src: url('fonts/SSN2526-Regular.ttf') format('truetype');
+    font-weight: normal;
+    font-style: normal;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    width: 100%;
+    height: 100%;
+    background-color: var(--tg-theme-bg-color, #0a0a0a);
+    background: linear-gradient(135deg, var(--tg-theme-bg-color, #0a0a0a) 0%, var(--tg-theme-secondary-bg-color, #1a1a1a) 100%);
+    color: var(--tg-theme-text-color, #ffffff);
+    margin: 0;
+    padding: 0;
+    /* ВАЖНО: Запрещаем глобальный скролл, фиксируем viewport */
+    overflow: hidden !important;
+    font-family: 'CustomText', sans-serif;
+    position: fixed; /* Фиксируем "холст", чтобы он не прыгал на iOS */
+    touch-action: none; /* Отключаем стандартные жесты браузера, кроме тех, что мы разрешим внутри блоков */
+    -webkit-tap-highlight-color: transparent;
+}
+
+body::before {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 50% 50%, rgba(255, 0, 0, 0.05) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+/* Блокировка реакции карт на фоне во время инспекции */
+body.is-inspecting .card,
+body.is-inspecting .coach-card,
+body.is-inspecting .card-on-field {
+    /* НЕ отключаем pointer-events, чтобы elementFromPoint мог находить карты */
+    transform: none !important; /* Сбросить увеличение */
+    z-index: 1 !important; /* Сбросить z-index */
+}
+
+/* Блокируем hover эффекты через отключение transition и явный сброс состояний */
+body.is-inspecting .card:hover,
+body.is-inspecting .coach-card:hover,
+body.is-inspecting .card-on-field:hover {
+    transform: none !important;
+    z-index: 1 !important;
+}
+
+/* Оверлей должен пропускать события сквозь себя */
+body.is-inspecting #card-inspection-overlay {
+    pointer-events: none !important;
+}
+
+button, .menu-button, .back-button {
+    touch-action: manipulation;
+    cursor: pointer;
+    user-select: none;
+    transform: translateZ(0); /* Хак для GPU, чинит клики на iOS */
+}
+
+h1, h2, h3 {
+    font-family: 'CustomHeader', sans-serif;
+    text-shadow: none;
+}
+
+/* Зоны игрока и противника */
+.game-zone {
+    flex: 1; /* Равномерное распределение */
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0 !important; /* Убираем padding, чтобы отступы не суммировались */
+    gap: 2px !important;
+    box-sizing: border-box;
+}
+
+.enemy-zone {
+    background: transparent;
+    padding: 0 !important; /* Убираем padding, чтобы отступы не суммировались */
+    justify-content: flex-end !important; /* Прижимаем ряды соперника к низу зоны, к границе табло */
+}
+
+.player-zone {
+    background: transparent;
+    padding: 0 !important; /* Убираем padding, чтобы отступы не суммировались */
+    justify-content: flex-start !important; /* Прижимаем ряды игрока к верху зоны, к границе табло */
+}
+
+/* Аккордеон эффект для игрового поля */
+.opponent-side,
+.player-side {
+    /* Плавная анимация изменения размера */
+    transition: flex-grow 0.6s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.4s ease, filter 0.4s ease;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    /* Базовое состояние - равные доли (переопределяем flex: 0 0 auto из .game-zone) */
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+/* Состояния Аккордеона (управляются классом на .game-board) */
+/* -- ХОД ИГРОКА -- */
+.game-board.state-player-turn .player-side {
+    flex-grow: 1.8; /* Твоя сторона становится почти в 2 раза больше */
+    opacity: 1;
+}
+.game-board.state-player-turn .opponent-side {
+    flex-grow: 0.6; /* Сторона врага сжимается */
+    opacity: 0.7; /* И немного затемняется, чтобы не отвлекать */
+    filter: grayscale(30%); /* Опционально: немного обесцветить врага */
+}
+
+/* -- ХОД СОПЕРНИКА -- */
+.game-board.state-opponent-turn .opponent-side {
+    flex-grow: 1.8;
+    opacity: 1;
+    filter: none;
+}
+.game-board.state-opponent-turn .player-side {
+    flex-grow: 0.6;
+    opacity: 0.7;
+}
+
+/* Контейнер для рядов */
+.rows-container {
+    display: flex;
+    flex-direction: column;
+    gap: 2dvh !important;
+    width: 100%;
+}
+
+/* Ряд с тактикой */
+.row-with-tactics {
+    display: flex;
+    gap: 6px !important;
+    align-items: center !important;
+    width: 100%;
+}
+
+/* Центральное табло */
+#main-scoreboard {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    padding: 12px 30px;
+    height: 60px;
+    flex-shrink: 0;
+    background: rgba(20, 20, 20, 0.8);
+    backdrop-filter: blur(15px);
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    border-radius: 16px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6), inset 0 2px 4px rgba(255, 255, 255, 0.1);
+    margin: 10px 0;
+    width: 100%;
+    position: relative;
+    z-index: 100;
+    box-sizing: border-box;
+}
+
+.team-left,
+.team-right {
+    font-family: 'CustomHeader', sans-serif;
+    font-size: 18px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.9);
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
+    flex-shrink: 0;
+}
+
+#current-score-player,
+#current-score-enemy {
+    font-family: 'CustomHeader', sans-serif;
+    font-size: 32px;
+    font-weight: bold;
+    color: #ffffff;
+    text-shadow: none;
+    min-width: 60px;
+    text-align: center;
+    transition: all 0.3s ease;
+}
+
+#match-score {
+    font-family: 'CustomHeader', sans-serif;
+    font-size: 42px;
+    font-weight: bold;
+    color: #ffd700;
+    text-shadow: none;
+    min-width: 100px;
+    text-align: center;
+    background: rgba(255, 215, 0, 0.1);
+    padding: 8px 20px;
+    border-radius: 12px;
+    border: 2px solid rgba(255, 215, 0, 0.3);
+    box-shadow: none;
+    transition: all 0.3s ease;
+}
+
+/* Анимация вспышки для счетчиков */
+@keyframes scoreFlash {
+    0% {
+        transform: scale(1);
+        text-shadow: 0 0 10px rgba(255, 255, 255, 0.5), 0 2px 4px rgba(0, 0, 0, 0.8);
+    }
+    50% {
+        transform: scale(1.15);
+        text-shadow: 0 0 20px rgba(255, 255, 255, 1), 0 0 30px rgba(255, 0, 0, 0.8), 0 4px 8px rgba(0, 0, 0, 0.8);
+    }
+    100% {
+        transform: scale(1);
+        text-shadow: 0 0 10px rgba(255, 255, 255, 0.5), 0 2px 4px rgba(0, 0, 0, 0.8);
+    }
+}
+
+#current-score-player.flash,
+#current-score-enemy.flash {
+    animation: scoreFlash 0.4s ease-out;
+}
+
+#match-score.flash {
+    animation: scoreFlash 0.5s ease-out;
+}
+
+@media (max-width: 768px) {
+    #main-scoreboard {
+        gap: 12px;
+        padding: 10px 20px;
+        width: 100%;
+    }
+    
+    .team-left,
+    .team-right {
+        font-size: 14px;
+        letter-spacing: 1px;
+    }
+    
+    #current-score-player,
+    #current-score-enemy {
+        font-size: 24px;
+        min-width: 45px;
+    }
+    
+    #match-score {
+        font-size: 32px;
+        min-width: 80px;
+        padding: 6px 15px;
+    }
+}
+
+@media (max-width: 480px) {
+    #main-scoreboard {
+        gap: 8px;
+        padding: 8px 15px;
+    }
+    
+    .team-left,
+    .team-right {
+        font-size: 12px;
+    }
+    
+    #current-score-player,
+    #current-score-enemy {
+        font-size: 20px;
+        min-width: 40px;
+    }
+    
+    #match-score {
+        font-size: 26px;
+        min-width: 70px;
+        padding: 5px 12px;
+    }
+    
+    #scoreboard-notification {
+        font-size: 11px !important; /* Еще меньше на телефонах */
+        padding: 0 5px !important;
+        letter-spacing: 0; /* Убираем разрядку букв для экономии места */
+    }
+}
+
+@media (max-width: 380px) {
+    #main-scoreboard.scoreboard-center {
+        margin: 2dvh 20px !important; /* Адаптивный вертикальный отступ 2% от высоты экрана */
+    }
+}
+
+/* Центральная линия */
+/* Центральная линия - удалена, заменена табло */
+.center-line {
+    display: none;
+}
+
+/* Ряды на поле - оптимизированная высота */
+/* Базовый стиль ряда (до 5 карт) */
+.field-row {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(4px);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center !important; /* Карты по центру */
+    padding: 0 10px !important; /* Отступы по бокам */
+    margin: 0 !important; /* Убираем вертикальные margin для точного расчета отступов */
+    position: relative;
+    height: 70px !important; /* Фиксируем высоту ряда, чтобы он не сплющивался */
+    min-height: 70px !important;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 4px !important; /* Небольшой отступ между картами */
+    transition: all 0.3s ease;
+    box-shadow: none !important; /* Убираем внутреннюю тень, чтобы избавиться от эффекта "вдавленности" */
+    overflow-x: auto;
+    overflow-y: hidden;
+    box-sizing: border-box;
+}
+
+/* --- РЕЖИМ НАЛОЖЕНИЯ (включается JS-ом) --- */
+.field-row.overlap-mode {
+    gap: 0 !important; /* Убираем gap, чтобы CSS-отступы не суммировались с расчетными марджинами */
+    justify-content: center !important;
+}
+
+/* Убираем фиксированное наложение, теперь оно рассчитывается динамически в JS */
+
+.field-row-label {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 1; /* Чтобы иконка точно была выше фона ряда */
+    pointer-events: none; /* Чтобы клики проходили сквозь иконку */
+}
+
+.row-icon {
+    width: 50px;
+    height: auto;
+    opacity: 0.2; /* Полупрозрачность, чтобы не мешать картам */
+    pointer-events: none; /* Чтобы сквозь них можно было кликать */
+    display: block;
+}
+
+.enemy-zone .field-row {
+    background: rgba(255, 255, 255, 0.03);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    justify-content: center !important; /* Карты по центру */
+    padding: 0 10px !important; /* Симметричные отступы */
+    box-shadow: none !important; /* Убираем внутреннюю тень */
+}
+
+/* Стили для контейнеров рядов (слот тактики + ряд) */
+.game-zone > div[style*="flex"] > div[style*="flex"] {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    width: 100% !important;
+    flex: 1 !important;
+    min-height: 0 !important;
+    box-sizing: border-box !important;
+}
+
+/* Контейнеры рядов должны растягиваться на всю ширину */
+.game-zone > div[style*="flex"] > div[style*="flex-direction: column"] {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    box-sizing: border-box !important;
+}
+
+/* Основной контейнер с рядами должен растягиваться на всю ширину */
+.game-zone > div[style*="flex-direction: row"] {
+    display: flex !important;
+    flex-direction: row !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+}
+
+/* Слоты тактики - оптимизированные под новые ряды */
+.tactics-slot {
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 1px dashed rgba(255, 255, 255, 0.25) !important;
+    border-radius: 8px !important;
+    box-sizing: border-box !important;
+    background: rgba(20, 20, 20, 0.6);
+    backdrop-filter: blur(8px);
+    flex-shrink: 0;
+    position: relative;
+    transition: all 0.3s ease;
+    overflow: visible; /* Разрешаем карте тренера выходить за границы при увеличении */
+    /* Должен быть такого же размера, как карта на поле */
+    height: 63px !important; /* 90% от 70px ряда */
+    width: 45px !important; /* По пропорции 5/7 */
+    min-width: 45px !important;
+}
+
+/* Класс подсветки для слотов тактики при выборе карты support */
+.tactics-slot.highlight-tactic {
+    border: 2px solid #FFD700;
+    box-shadow: none;
+    background: rgba(40, 40, 20, 0.7);
+    animation: pulse-glow 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse-glow {
+    0%, 100% {
+        box-shadow: 0 0 20px rgba(255, 215, 0, 0.8), inset 0 0 15px rgba(255, 215, 0, 0.3);
+    }
+    50% {
+        box-shadow: 0 0 30px rgba(255, 215, 0, 1), inset 0 0 20px rgba(255, 215, 0, 0.5);
+    }
+}
+
+/* Urgent Coach Pulse */
+@keyframes coachUrgentPulse {
+    0% { transform: scale(1); box-shadow: 0 0 0 rgba(255, 215, 0, 0); border-color: rgba(255, 255, 255, 0.25); }
+    50% { transform: scale(1.15); box-shadow: 0 0 30px rgba(255, 215, 0, 0.8), 0 0 10px rgba(255, 255, 255, 0.5); border-color: #ffd700; }
+    100% { transform: scale(1); box-shadow: 0 0 0 rgba(255, 215, 0, 0); border-color: rgba(255, 255, 255, 0.25); }
+}
+
+.coach-urgent {
+    animation: coachUrgentPulse 1.5s infinite ease-in-out !important;
+    z-index: 200 !important; /* Ensure it pops out above everything */
+}
+
+.tactics-slot:active {
+    border-color: rgba(255, 255, 255, 0.5);
+    background: rgba(30, 30, 30, 0.7);
+}
+
+.tactics-slot.has-coach {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+.tactics-slot-label {
+    display: none !important;
+}
+
+.tactics-slot .card-on-field {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 6px;
+}
+
+/* Колонка колоды и отбоя */
+/* Колоды и отбои - скрыты в новом вертикальном макете */
+.deck-graveyard-column {
+    display: none;
+}
+
+/* Колода */
+.deck-container {
+    width: 90px;
+    height: 126px;
+    background: rgba(20, 20, 20, 0.7);
+    backdrop-filter: blur(8px);
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 2px 4px rgba(0, 0, 0, 0.3);
+    transition: all 0.3s ease;
+}
+
+.deck-container::before {
+    content: '';
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    background: rgba(40, 40, 40, 0.8);
+    backdrop-filter: blur(8px);
+    border-radius: 10px;
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+
+.deck-container::after {
+    content: '?';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 32px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.6);
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
+    font-family: 'CustomHeader', sans-serif;
+    z-index: 1;
+}
+
+.deck-counter {
+    position: absolute;
+    bottom: 5px;
+    right: 5px;
+    background: rgba(255, 0, 0, 0.9);
+    color: white;
+    font-size: 14px;
+    font-weight: bold;
+    padding: 3px 8px;
+    border-radius: 12px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    z-index: 2;
+    font-family: 'CustomHeader', sans-serif;
+    min-width: 24px;
+    text-align: center;
+}
+
+/* Отбой */
+.graveyard-container {
+    width: 90px;
+    height: 126px;
+    background: rgba(20, 20, 20, 0.7);
+    backdrop-filter: blur(8px);
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 2px 4px rgba(0, 0, 0, 0.3);
+    transition: all 0.3s ease;
+}
+
+.graveyard-container:active {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: rgba(30, 30, 30, 0.8);
+}
+
+.graveyard-icon {
+    font-size: 48px;
+    color: rgba(255, 255, 255, 0.7);
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+    z-index: 1;
+}
+
+/* Inactive Graveyard State */
+.graveyard-inner-slot.graveyard-empty {
+    opacity: 0.4 !important;
+    filter: grayscale(100%) !important;
+    transition: all 0.3s ease;
+}
+
+
+@media (max-width: 480px) {
+    .field-row {
+        min-height: 50px;
+        max-height: 12vh;
+        padding: 0 4px !important; /* Симметричные отступы для центрирования */
+        gap: 3px;
+        justify-content: center !important;
+    }
+    
+    
+    .tactics-slot {
+        width: 42px !important;
+        min-width: 42px !important;
+        height: 58px !important;
+        min-height: 58px !important;
+        border-radius: 6px !important;
+    }
+    
+    .tactics-slot .card-on-field {
+        width: 100% !important;
+        height: 100% !important;
+    }
+    
+    .card-on-field {
+        width: 40px;
+        height: calc(100% - 16px);
+        max-height: calc(12vh - 16px);
+    }
+    
+    /* Карты в руке должны быть крупными для мобильных */
+    .cards-container .card {
+        width: 100px;
+        height: 140px;
+        flex-shrink: 0;
+    }
+}
+
+@media (max-width: 360px) {
+    .field-row {
+        min-height: 70px;
+        max-height: 15vh;
+        padding: 0 4px !important; /* Симметричные отступы для центрирования */
+        justify-content: center !important;
+    }
+    
+    
+    .tactics-slot {
+        width: 37px !important;
+        min-width: 37px !important;
+        height: 51px !important;
+        min-height: 51px !important;
+    }
+    
+    .tactics-slot .card-on-field {
+        width: 100% !important;
+        height: 100% !important;
+    }
+    
+    .card-on-field {
+        width: 60px;
+        height: calc(100% - 24px);
+        max-height: calc(15vh - 24px);
+    }
+    
+    .card {
+        width: 60px;
+        height: 84px;
+    }
+}
+
+/* Карты на поле - увеличенные */
+/* Сброс z-index внутри ряда, чтобы герои не вылезали сами по себе */
+.field-row .card-on-field {
+    height: 90% !important; /* Карта занимает 90% высоты ряда */
+    width: auto !important; /* Ширина подстраивается автоматически */
+    aspect-ratio: 5 / 7 !important; /* ЖЕСТКО держим пропорцию карты */
+    flex-shrink: 0 !important; /* ЗАПРЕЩАЕМ сжимать карту, если их много */
+    border-radius: 8px;
+    overflow: hidden;
+    cursor: default;
+    box-shadow: -2px 0 6px rgba(0, 0, 0, 0.4) !important; /* Тень для визуального разделения при наложении */
+    position: relative;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    box-sizing: border-box;
+    z-index: auto; /* Пусть управляется JS-ом или порядком DOM */
+    margin-left: 0;
+    transition: margin 0.3s ease, transform 0.3s ease;
+}
+
+.card-on-field.hero {
+    border: 2px solid #ffd700;
+    box-shadow: none;
+    animation: heroPulseField 2s ease-in-out infinite;
+    /* z-index убираем, чтобы не поднимался выше без hover */
+}
+
+.card-on-field.valid-target {
+    border: 3px solid #00ff00 !important;
+    box-shadow: 0 0 15px #00ff00 !important;
+    cursor: pointer !important;
+    z-index: 10;
+}
+
+@keyframes heroPulseField {
+    0%, 100% {
+        box-shadow: none;
+    }
+    50% {
+        box-shadow: none;
+    }
+}
+
+/* Стили для карт тренеров */
+.coach-card {
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border: 1px dashed rgba(255, 255, 255, 0.25);
+    border-radius: 8px;
+    background: rgba(20, 20, 20, 0.6);
+    backdrop-filter: blur(8px);
+    box-sizing: border-box;
+    -webkit-user-drag: none;
+    user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: auto; /* На всякий случай, чтобы клики работали */
+}
+
+.coach-card img {
+    border-radius: 7px; /* Чуть меньше, чем у родителя, чтобы не перекрывать border */
+    -webkit-user-drag: none;
+    user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: auto; /* На всякий случай, чтобы клики работали */
+}
+
+.coach-card:not(.used):hover {
+    transform: scale(1.15); /* Убрали сдвиг вверх, теперь просто зум */
+    transform-origin: center center;
+    box-shadow: 0 0 25px rgba(255, 215, 0, 0.5); /* Золотое свечение */
+    z-index: 100; /* Чтобы карта была поверх соседей */
+    filter: brightness(1.2); /* Чуть ярче */
+}
+
+.coach-card:not(.used):active {
+    transform: scale(0.95); /* Эффект нажатия кнопки */
+    filter: brightness(0.8);
+}
+
+.coach-card.used {
+    opacity: 0.4 !important;
+    filter: grayscale(100%) !important;
+    cursor: default !important;
+    pointer-events: none !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    animation: none !important; /* CRITICAL: Stops the urgent pulse */
+}
+/* Ensure the urgent class cannot override the used class */
+.coach-card.used.coach-urgent {
+    animation: none !important;
+    box-shadow: none !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Стили для уведомлений в табло */
+#scoreboard-notification {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(15, 15, 15, 0.98);
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    z-index: 200;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s ease;
+    font-family: 'CustomHeader', sans-serif;
+    font-size: 13px;
+    letter-spacing: 1px;
+    /* text-transform: uppercase; */ /* Убрано для нормального отображения длинных текстов */
+    padding: 0 15px;
+    max-width: 100%;
+    box-sizing: border-box;
+    line-height: 1.2;
+    overflow: hidden;
+}
+
+#scoreboard-notification.visible {
+    opacity: 1;
+}
+
+#scoreboard-notification.msg-error {
+    color: #ff4d4d;
+    text-shadow: 0 0 8px rgba(255, 0, 0, 0.4);
+}
+
+#scoreboard-notification.msg-success {
+    color: #00ff00;
+    text-shadow: 0 0 8px rgba(0, 255, 0, 0.4);
+}
+
+#scoreboard-notification.msg-warning {
+    color: #ffd700;
+    text-shadow: 0 0 8px rgba(255, 215, 0, 0.4);
+}
+
+.card-on-field img {
+    width: 100%;
+    height: 100%;
+    object-fit: fill; /* Чтобы мини-карта занимала все пространство токена */
+    border-radius: inherit;
+}
+
+/* Запрет перетаскивания для карт на игровом поле */
+.card-on-field,
+.card-on-field img {
+    -webkit-user-drag: none;
+    user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+}
+
+.card-on-field .card-power {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+    top: 4px;
+    left: 4px;
+    border-width: 2px;
+}
+
+/* При наведении карта всегда должна быть выше всех */
+.field-row .card-on-field:hover,
+.field-row .card-on-field:active {
+    /* Убрали hover эффекты - теперь используется Inspect Mode */
+    cursor: pointer;
+}
+
+.card-flying {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    transition: all 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+    overflow: visible;
+}
+
+/* Рука соперника - визуализация рубашек карт */
+.opponent-hand {
+    width: 100%;
+    height: auto;
+    display: flex;
+    flex: 1; /* Занимает все доступное пространство */
+    justify-content: center; /* Рука по центру, так как боковых блоков больше нет */
+    align-items: center;
+    overflow: visible; /* Убираем скролл */
+    padding: 0 10px; /* Небольшие отступы по краям */
+    box-sizing: border-box;
+}
+
+/* Рубашка карты соперника */
+.opponent-hand .card-back {
+    width: 40px !important;
+    height: 56px !important;
+    min-width: 40px !important;
+    min-height: 56px !important;
+    flex-shrink: 0; /* Чтобы сама картинка карты не сжималась */
+    background-color: #990000; /* Fallback цвет, если картинка не загрузится */
+    background-image: url('assets/spartak_card_back_enemy.jpg');
+    background-size: cover; /* Чтобы картинка заполняла всю карту */
+    background-repeat: no-repeat;
+    background-position: center;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 4px;
+    box-shadow: none;
+    position: relative;
+    margin-right: -28px; /* Сильный нахлест карт друг на друга (справа) */
+    margin-left: 0 !important; /* Убираем левый маргин */
+    transition: margin 0.3s ease; /* Для плавности появления */
+    cursor: default;
+    pointer-events: none;
+}
+
+/* У последней карты нет отрицательного отступа, чтобы она закрывала стопку */
+.opponent-hand .card-back:last-child {
+    margin-right: 0 !important;
+}
+
+/* Убираем старый вопросительный знак */
+.opponent-hand .card-back::before {
+    content: "";
+}
+
+/* Рука игрока - с горизонтальным скроллом и эффектом наложения */
+.cards-container {
+    display: flex;
+    justify-content: flex-start; /* Выравнивание по левому краю для корректной работы скролла */
+    align-items: flex-end;
+    gap: 0;
+    padding: 40px 16px calc(6dvh + env(safe-area-inset-bottom)) 16px !important; /* 40px сверху для запаса места, чтобы карта могла подпрыгнуть и не обрезаться */
+    margin-top: -30px !important; /* Отрицательный отступ возвращает руку вверх и заставляет немного наехать на игровое поле */
+    flex-shrink: 0;
+    overflow-x: auto; /* Скролл для большого количества карт */
+    overflow-y: hidden; /* Благодаря padding-top: 40px карты больше не будут доставать до потолка контейнера */
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 0, 0, 0.6) rgba(30, 30, 30, 0.3);
+    background: transparent !important; /* Прозрачная панель, чтобы был виден зеленый фон */
+    backdrop-filter: none !important;
+    border-top: none !important;
+    width: 100%;
+    box-sizing: border-box;
+    position: relative; /* Для работы z-index */
+    z-index: 20 !important; /* Рука должна быть выше игрового поля (z-index около 1) */
+    -webkit-overflow-scrolling: touch;
+}
+
+/* Правый отступ для скролла - чтобы последняя карта не прилипала к краю */
+.cards-container::after {
+    content: "";
+    display: block;
+    min-width: 16px; /* Равно правому отступу */
+    height: 1px;
+    flex-shrink: 0; /* Чтобы не сжимался */
+}
+
+.cards-container::-webkit-scrollbar {
+    height: 8px;
+}
+
+.cards-container::-webkit-scrollbar-track {
+    background: rgba(30, 30, 30, 0.5);
+    border-radius: 4px;
+}
+
+.cards-container::-webkit-scrollbar-thumb {
+    background: rgba(255, 0, 0, 0.5);
+    border-radius: 4px;
+    transition: background 0.3s ease;
+}
+
+.cards-container::-webkit-scrollbar-thumb:active {
+    background: rgba(255, 0, 0, 0.7);
+}
+
+/* Стили для кнопки "Пас" */
+#pass-button {
+    background: linear-gradient(135deg, #ff0000, #cc0000);
+    color: #ffffff;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 12px;
+    padding: 15px 30px;
+    font-size: 20px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    text-transform: uppercase;
+    box-shadow: none;
+}
+
+#pass-button:active:not(:disabled) {
+    transform: translateY(-2px) scale(1.05);
+    box-shadow: none;
+    background: linear-gradient(135deg, #ff3333, #ff0000);
+    border-color: rgba(255, 255, 255, 0.5);
+}
+
+#pass-button:active:not(:disabled) {
+    transform: translateY(0) scale(1);
+    box-shadow: none;
+}
+
+#pass-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background: #666;
+    transform: none;
+}
+
+/* Контейнер карт противника - скрыт, так как карты противника показываются обратной стороной в рядах */
+.enemy-cards-container {
+    display: none;
+}
+
+.enemy-card-back {
+    width: 90px;
+    height: 126px;
+    border-radius: 10px;
+    background: rgba(40, 40, 40, 0.8);
+    backdrop-filter: blur(8px);
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.4);
+    position: relative;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.enemy-card-back::before {
+    content: '?';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 32px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.6);
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
+    font-family: 'CustomHeader', sans-serif;
+}
+
+.enemy-card-flipping {
+    transform-style: preserve-3d;
+    transition: transform 0.6s;
+}
+
+.enemy-card-flipping.flip {
+    transform: rotateY(180deg);
+}
+
+@media (max-width: 480px) {
+    .enemy-card-back {
+        width: 70px;
+        height: 98px;
+    }
+    
+    .tactics-slot .card-on-field {
+        width: 100% !important;
+        height: 100% !important;
+        max-width: none !important;
+        max-height: none !important;
+    }
+    
+    .deck-graveyard-column {
+        width: 80px;
+    }
+    
+    .deck-container,
+    .graveyard-container {
+        width: 80px;
+        height: 112px;
+    }
+    
+    .deck-container::after {
+        font-size: 28px;
+    }
+    
+    .graveyard-icon {
+        font-size: 40px;
+    }
+}
+
+@media (max-width: 360px) {
+    .enemy-card-back {
+        width: 60px;
+        height: 84px;
+    }
+    
+    .tactics-slot .card-on-field {
+        width: 100% !important;
+        height: 100% !important;
+        max-width: none !important;
+        max-height: none !important;
+    }
+    
+    .deck-graveyard-column {
+        width: 70px;
+        gap: 6px;
+    }
+    
+    .deck-container,
+    .graveyard-container {
+        width: 70px;
+        height: 98px;
+    }
+    
+    .deck-container::after {
+        font-size: 24px;
+    }
+    
+    .graveyard-icon {
+        font-size: 36px;
+    }
+    
+    .deck-counter {
+        font-size: 12px;
+        padding: 2px 6px;
+        min-width: 20px;
+    }
+}
+
+@media (max-width: 320px) {
+    .deck-graveyard-column {
+        width: 60px;
+    }
+    
+    .deck-container,
+    .graveyard-container {
+        width: 60px;
+        height: 84px;
+    }
+    
+    .deck-container::after {
+        font-size: 20px;
+    }
+    
+    .graveyard-icon {
+        font-size: 32px;
+    }
+}
+
+.game-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(8px);
+    display: none;
+    justify-content: center;
+    align-items: center;
+    z-index: 10000;
+    transition: opacity 0.3s ease;
+}
+
+.game-overlay.show {
+    display: flex;
+}
+
+/* Оверлей для детального просмотра карт */
+#card-inspection-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(5px);
+    z-index: 30000;
+    display: none;
+    justify-content: center;
+    align-items: center;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    pointer-events: none; /* Клики проходят сквозь оверлей к картам */
+}
+
+#card-inspection-overlay.show {
+    display: flex !important;
+    opacity: 1;
+}
+
+#inspected-card-image {
+    max-width: 90%;
+    max-height: 80vh;
+    border-radius: 12px;
+    box-shadow: 0 0 40px rgba(255, 255, 255, 0.1);
+    transform: scale(0.5);
+    opacity: 0;
+    transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease;
+}
+
+#card-inspection-overlay.show #inspected-card-image {
+    transform: scale(1);
+    opacity: 1;
+}
+
+#inspected-card-image.pulse {
+    transform: scale(0.92) !important;
+    transition: transform 0.1s ease-in-out;
+}
+
+.game-result-modal {
+    background: rgba(30, 30, 30, 0.95);
+    backdrop-filter: blur(20px);
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    border-radius: 24px;
+    padding: 50px;
+    text-align: center;
+    max-width: 450px;
+    width: 90%;
+    box-shadow: none;
+}
+
+.game-result-title {
+    font-size: 42px;
+    font-weight: bold;
+    margin-bottom: 25px;
+    text-transform: uppercase;
+    font-family: 'CustomHeader', sans-serif;
+    letter-spacing: 2px;
+    text-shadow: none;
+}
+
+.game-result-title.victory {
+    color: #ffffff;
+    text-shadow: none;
+}
+
+.game-result-title.defeat {
+    color: rgba(200, 200, 200, 0.9);
+    text-shadow: none;
+}
+
+.game-result-title.draw {
+    color: #ffd700;
+    text-shadow: none;
+}
+
+.game-result-score {
+    font-size: 26px;
+    color: #ffffff;
+    margin-bottom: 35px;
+    font-family: 'CustomHeader', sans-serif;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
+}
+
+.restart-button {
+    background: linear-gradient(135deg, #ff0000, #cc0000);
+    color: #ffffff;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 12px;
+    padding: 18px 40px;
+    font-size: 22px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    text-transform: uppercase;
+    font-family: 'CustomText', sans-serif;
+    box-shadow: none;
+}
+
+.restart-button:active {
+    transform: translateY(-3px) scale(1.03);
+    box-shadow: none;
+    background: linear-gradient(135deg, #ff3333, #ff0000);
+    border-color: rgba(255, 255, 255, 0.5);
+}
+
+.restart-button:active {
+    transform: translateY(-1px) scale(0.98);
+    box-shadow: none;
+}
+
+@media (max-width: 480px) {
+    .game-result-modal {
+        padding: 30px 20px;
+    }
+    
+    .game-result-title {
+        font-size: 28px;
+    }
+    
+    .game-result-score {
+        font-size: 20px;
+    }
+    
+    .restart-button {
+        font-size: 18px;
+        padding: 12px 25px;
+    }
+}
+
+/* Карты в руке - компактные с эффектом наложения */
+.cards-container .card {
+    width: 70px !important;
+    height: 98px !important;
+    min-width: 70px !important; /* Чтобы не сжимались */
+    flex-shrink: 0;
+    border-radius: 8px;
+    overflow: visible;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: none;
+    position: relative;
+    border: none; /* Flat design - без обводки */
+    margin-right: -25px; /* Плотный нахлест */
+    -webkit-user-drag: none;
+    user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: auto; /* На всякий случай, чтобы клики работали */
+}
+
+/* У последней карты убираем отрицательный отступ */
+.cards-container .card:last-child {
+    margin-right: 0;
+}
+
+/* Эффект "выглядывания" при наведении/тапе */
+.cards-container .card:active,
+.cards-container .card:hover {
+    transform: translateY(-15px) scale(1.1);
+    z-index: 10;
+    position: relative;
+}
+
+/* Карты на поле - увеличенные (уже определены выше в .card-on-field) */
+
+.card img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    border-radius: 8px;
+    -webkit-user-drag: none;
+    user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: auto; /* На всякий случай, чтобы клики работали */
+}
+
+.card-power {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 22px;
+    height: 22px;
+    background: linear-gradient(135deg, #ffd700, #ffed4e);
+    border: 2px solid #ffffff;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+    font-size: 11px;
+    color: #000000;
+    z-index: 5;
+    box-shadow: none;
+    font-family: 'CustomHeader', sans-serif;
+    transition: all 0.3s ease;
+}
+
+.card:active {
+    transform: translateY(-15px) scale(1.1);
+    z-index: 10;
+    position: relative;
+    box-shadow: none;
+    /* border-color удален - тень box-shadow дает нужный эффект нажатия */
+}
+
+.card:active .card-power {
+    transform: scale(1.1);
+    box-shadow: none;
+}
+
+.card.hero {
+    border: 2px solid #ffd700;
+    box-shadow: none;
+    animation: heroPulse 2s ease-in-out infinite;
+}
+
+@keyframes heroPulse {
+    0%, 100% {
+        box-shadow: none;
+    }
+    50% {
+        box-shadow: none;
+    }
+}
+
+.score-board {
+    color: #ffffff;
+    font-size: 20px;
+    font-weight: bold;
+    text-shadow: none;
+    padding: 12px 20px;
+    flex-shrink: 0;
+    font-family: 'CustomHeader', sans-serif;
+    background: rgba(20, 20, 20, 0.6);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    margin: 5px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    transition: all 0.3s ease;
+}
+
+.score-board:active {
+    background: rgba(30, 30, 30, 0.8);
+    box-shadow: none;
+}
+
+.enemy-score {
+    text-align: right;
+}
+
+@media (max-width: 480px) {
+    .score-board {
+        font-size: 16px;
+    }
+}
+
+@media (max-width: 480px) {
+    .cards-container .card {
+        width: 60px !important;
+        height: 84px !important;
+        min-width: 60px !important;
+    }
+    
+    /* Наложение теперь рассчитывается динамически в JS, убираем фиксированное значение */
+}
+
+@media (max-width: 360px) {
+    .cards-container {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+    
+    .cards-container .card {
+        width: 60px !important;
+        height: 84px !important;
+        min-width: 60px !important;
+        flex-shrink: 0;
+        margin-right: -25px;
+    }
+    
+    .cards-container .card:last-child {
+        margin-right: 0;
+    }
+    
+    .score-board {
+        font-size: 14px;
+    }
+    
+    .field-row {
+        min-height: 45px;
+        max-height: 10vh;
+        padding: 0 4px !important; /* Симметричные отступы для центрирования */
+        justify-content: center !important;
+    }
+    
+    .card-on-field {
+        width: 35px;
+    }
+}
+
+/* Медиа-запрос для совсем маленьких экранов (iPhone SE и т.д.) */
+@media (max-height: 700px) {
+    .field-row {
+        height: 60px !important;
+        min-height: 60px !important;
+    }
+    .tactics-slot {
+        height: 54px !important;
+        width: 38px !important;
+        min-width: 38px !important;
+    }
+}
+
+/* Стили для стартового меню */
+#start-screen {
+    width: 100%;
+    height: 100dvh !important; /* Dynamic Viewport Height */
+    padding-bottom: calc(20px + env(safe-area-inset-bottom)); /* Отступ под черту iPhone */
+    background: linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    box-sizing: border-box;
+    transition: opacity 0.3s ease;
+    opacity: 1;
+    position: relative;
+}
+
+#start-screen::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 50% 30%, rgba(255, 0, 0, 0.08) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+#start-screen > * {
+    position: relative;
+    z-index: 1;
+}
+
+#start-screen h1 {
+    color: #ffffff;
+    font-size: 64px;
+    font-weight: bold;
+    text-transform: uppercase;
+    text-shadow: 0 0 30px rgba(255, 0, 0, 0.8), 0 0 60px rgba(255, 0, 0, 0.4), 3px 3px 6px rgba(0, 0, 0, 0.9);
+    margin-bottom: 80px;
+    text-align: center;
+    letter-spacing: 5px;
+    line-height: 1.2;
+}
+
+#start-screen .menu-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 25px;
+    width: 100%;
+    max-width: 450px;
+    background: rgba(20, 20, 20, 0.7);
+    backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 20px;
+    padding: 40px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+#start-screen .menu-button {
+    background: linear-gradient(135deg, #ff0000, #cc0000);
+    color: #ffffff;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 12px;
+    padding: 22px 35px;
+    font-size: 24px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    text-transform: uppercase;
+    text-shadow: none;
+    box-shadow: none;
+    font-family: 'CustomText', sans-serif;
+    width: 100%;
+    position: relative;
+    overflow: hidden;
+}
+
+#start-screen .menu-button::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.2);
+    transform: translate(-50%, -50%);
+    transition: width 0.6s ease, height 0.6s ease;
+}
+
+#start-screen .menu-button:active {
+    transform: translateY(-3px) scale(1.02);
+    box-shadow: none;
+    background: linear-gradient(135deg, #ff3333, #ff0000);
+    border-color: rgba(255, 255, 255, 0.5);
+}
+
+#start-screen .menu-button:active::before {
+    width: 300px;
+    height: 300px;
+}
+
+#start-screen .menu-button:active {
+    transform: translateY(-1px) scale(0.98);
+    box-shadow: none;
+}
+
+@media (max-width: 480px) {
+    #start-screen h1 {
+        font-size: 36px;
+        margin-bottom: 40px;
+    }
+    
+    #start-screen .menu-button {
+        font-size: 20px;
+        padding: 18px 25px;
+    }
+}
+
+@media (max-width: 360px) {
+    #start-screen h1 {
+        font-size: 28px;
+        margin-bottom: 30px;
+        letter-spacing: 2px;
+    }
+    
+    #start-screen .menu-button {
+        font-size: 18px;
+        padding: 15px 20px;
+    }
+}
+
+/* Стили для игрового экрана - Mobile First вертикальный макет */
+#game-screen {
+    display: none;
+    width: 100%;
+    height: 100dvh !important; /* Dynamic Viewport Height */
+    padding-bottom: calc(20px + env(safe-area-inset-bottom)); /* Отступ под черту iPhone */
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+    transition: opacity 0.3s ease;
+    opacity: 1;
+    background: linear-gradient(180deg, #1a4d1a 0%, #2d7a2d 50%, #1a4d1a 100%) !important; /* Зеленый фон поля на весь экран */
+    position: relative;
+}
+
+/* Верхняя строка соперника: Колода, Рука, Отбой */
+.opponent-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 12px 15px;
+    gap: 16px; /* Отступы между колодой, рукой и отбоем */
+    background: transparent !important; /* Прозрачная панель, чтобы был виден зеленый фон */
+    backdrop-filter: none !important;
+    border-bottom: none !important;
+    box-shadow: none !important;
+    flex-shrink: 0;
+    min-height: 80px; /* Чтобы 56px карты + отступы комфортно влезали */
+    box-sizing: border-box;
+    margin-top: 4dvh !important; /* Опускаем блок соперника вниз */
+    margin-bottom: 2dvh !important; /* Отступ между верхней панелью и защитой соперника */
+}
+
+/* Колода и отбой соперника */
+.deck-slot {
+    width: 40px !important;
+    height: 56px !important;
+    min-width: 40px !important;
+    min-height: 56px !important;
+    background-color: #990000; /* Темно-красный фон (fallback) */
+    background-image: url('assets/spartak_stack.jpg');
+    background-size: cover;
+    background-repeat: no-repeat;
+    background-position: center;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 4px;
+    box-shadow: none;
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0; /* Чтобы они не сплющивались */
+}
+
+.deck-slot::before {
+    content: ""; /* Убираем старый вопросительный знак */
+}
+
+.graveyard-slot {
+    width: 40px !important;
+    height: 56px !important;
+    min-width: 40px !important;
+    min-height: 56px !important;
+    background-color: rgba(40, 40, 40, 0.8); /* Fallback цвет */
+    background-image: url('assets/spartak_graveyard.jpg');
+    background-size: cover;
+    background-repeat: no-repeat;
+    background-position: center;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 4px;
+    box-shadow: none;
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0; /* Чтобы они не сплющивались */
+}
+
+.deck-slot .deck-counter {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    top: 75%; /* Смещаем ниже, на 3/4 высоты карты */
+    left: 50%; /* Центрирование по горизонтали */
+    transform: translate(-50%, -50%); /* Точное центрирование */
+    bottom: auto !important; /* Сбрасываем старые координаты */
+    right: auto !important; /* Сбрасываем старые координаты */
+    font-family: 'CustomHeader', sans-serif; /* Подставляем наш шрифт вместо SSN 25-26 */
+    font-style: normal;
+    font-weight: 700;
+    font-size: 10px;
+    line-height: 12px;
+    text-align: center;
+    color: #000000;
+    background: transparent !important; /* Убираем белый фон */
+    padding: 0;
+    border: none; /* Убираем border */
+    border-radius: 0;
+    box-shadow: none; /* Убираем box-shadow */
+    min-width: auto;
+    z-index: 10; /* Цифра поверх картинки */
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.graveyard-slot .graveyard-icon {
+    display: none; /* Скрываем старую иконку, теперь используется изображение */
+}
+
+/* Центральное Табло (разделитель между зонами) */
+/* Контейнер табло */
+#main-scoreboard.scoreboard-center {
+    display: flex;
+    justify-content: center !important; /* Центрируем содержимое */
+    align-items: center;
+    padding: 0 6px !important;
+    margin: 2dvh auto !important;
+    width: 98%;
+    max-width: 500px;
+    height: 44px !important;
+    box-sizing: border-box;
+    gap: 6px !important; /* Компактный отступ между элементами центра */
+    background: rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(10px);
+    border-top: 2px solid rgba(255, 255, 255, 0.2);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
+    flex-shrink: 0;
+}
+
+/* Гарантируем, что логотипы тоже по центру */
+#main-scoreboard.scoreboard-center .team-logo {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    filter: none;
+    flex-shrink: 0;
+    display: block; /* Убираем inline-отступы */
+}
+
+/* ОБНОВЛЕННЫЕ СТИЛИ ДЛЯ ЦЕНТРИРОВАНИЯ ТАБЛО */
+#main-scoreboard.scoreboard-center #current-score-player,
+#main-scoreboard.scoreboard-center #current-score-enemy {
+    font-family: 'CustomHeader', sans-serif;
+    font-size: 22px;
+    font-weight: bold;
+    color: #ffffff;
+    text-shadow: none;
+    min-width: 35px;
+    text-align: center;
+    /* FIX VERTICAL ALIGNMENT */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    height: 100%;
+    padding-top: 3px !important; /* Оптическая коррекция: опускаем текст вниз */
+}
+
+#main-scoreboard.scoreboard-center #match-score {
+    font-family: 'CustomHeader', sans-serif;
+    font-size: 20px !important;
+    font-weight: bold;
+    color: #ffd700;
+    text-shadow: none;
+    min-width: 65px;
+    text-align: center;
+    background: rgba(255, 215, 0, 0.15);
+    border-radius: 6px;
+    border: 2px solid rgba(255, 215, 0, 0.3);
+    /* FIX VERTICAL ALIGNMENT */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 8px 0 8px !important; /* 3px сверху, 0 снизу для компенсации */
+    line-height: 1;
+    height: 32px; /* Фиксируем высоту плашки */
+}
+
+/* Общий стиль кнопок */
+.pass-btn-visual,
+.settings-btn-visual {
+    font-family: 'CustomHeader', sans-serif;
+    font-size: 12px; /* Компактный шрифт */
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 6px; /* Чуть меньше радиус */
+    padding: 0;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+    flex-shrink: 0;
+    
+    /* НОВЫЕ РАЗМЕРЫ */
+    height: 28px !important;
+    width: 40px !important; 
+    min-width: 40px !important;
+    
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Кнопка НАСТРОЙКИ (теперь слева) */
+#ingame-settings-btn {
+    margin-right: auto !important; /* Толкает центр вправо */
+    margin-left: 0 !important;     /* Сброс старого стиля */
+}
+
+/* Кнопка ПАС (теперь справа) */
+#ingame-pass-btn {
+    margin-left: auto !important;  /* Толкает центр влево */
+    margin-right: 0 !important;    /* Сброс старого стиля */
+}
+
+/* Специфика кнопки ПАС */
+.pass-btn-visual {
+    background: linear-gradient(135deg, rgba(200, 50, 50, 0.6), rgba(150, 0, 0, 0.8));
+}
+.pass-btn-visual:active:not(:disabled) {
+    transform: scale(0.95);
+    background: linear-gradient(135deg, rgba(255, 80, 80, 0.8), rgba(200, 0, 0, 1));
+}
+.pass-btn-visual:disabled {
+    opacity: 0.5;
+    filter: grayscale(1);
+    cursor: not-allowed;
+    background: rgba(50, 50, 50, 0.5);
+}
+
+/* Специфика кнопки НАСТРОЙКИ */
+.settings-btn-visual {
+    background: rgba(255, 255, 255, 0.1); /* Нейтральный фон */
+    font-size: 16px; /* Иконка чуть крупнее текста */
+}
+.settings-btn-visual:active {
+    transform: scale(0.95) rotate(45deg); /* Эффект поворота при нажатии */
+    background: rgba(255, 255, 255, 0.2);
+}
+
+/* Адаптив для маленьких экранов */
+@media (max-width: 380px) {
+    .pass-btn-visual,
+    .settings-btn-visual {
+        width: 36px; /* Еще меньше на маленьких экранах */
+        height: 26px !important;
+        font-size: 11px;
+    }
+    .settings-btn-visual {
+        font-size: 14px;
+    }
+    
+    /* Сжимаем логотипы и счет, чтобы влезли кнопки */
+    #main-scoreboard .team-logo {
+        width: 24px;
+        height: 24px;
+    }
+    #current-score-player, 
+    #current-score-enemy {
+        min-width: 20px; /* Уменьшаем минимальную ширину цифр */
+        font-size: 20px;
+    }
+    #match-score {
+        min-width: 50px;
+        font-size: 18px !important;
+        padding: 2px 4px !important;
+    }
+}
+
+/* Адаптив: на очень узких экранах уменьшаем отступы в центре */
+@media (max-width: 360px) {
+    #main-scoreboard.scoreboard-center {
+        gap: 3px !important;
+    }
+}
+
+/* Игровое поле (Board) - центральная часть с темно-зеленым фоном */
+.game-board {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: center; /* Центрируем зоны по вертикали */
+    background: transparent !important; /* Прозрачная центральная часть, фон на #game-screen */
+    min-height: 0;
+    overflow-y: auto; /* Скроллится только .game-board */
+    overflow-x: hidden;
+    position: relative;
+    padding: 0 16px 2dvh 16px !important; /* Боковые отступы 16px, снизу 2dvh для адаптивности */
+    gap: 0 !important; /* Убираем лишние зазоры, контролируем их через margin */
+    box-sizing: border-box; /* Критично, чтобы padding не ломал ширину */
+    -webkit-overflow-scrolling: touch; /* Для плавности на iPhone */
+    touch-action: pan-y; /* Разрешаем вертикальный свайп внутри этого блока */
+}
+
+.game-board > * {
+    position: relative;
+    z-index: 1;
+}
+
+#game-screen::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: 
+        repeating-linear-gradient(
+            0deg,
+            transparent,
+            transparent 2px,
+            rgba(255, 255, 255, 0.03) 2px,
+            rgba(255, 255, 255, 0.03) 4px
+        );
+    pointer-events: none;
+    z-index: 0;
+}
+
+#game-screen > * {
+    position: relative;
+    z-index: 1;
+}
+
+#game-screen.show {
+    display: flex;
+}
+
+/* Стили для экрана выбора команды */
+#faction-screen {
+    display: none;
+    width: 100%;
+    height: 100dvh !important; /* Dynamic Viewport Height */
+    padding-bottom: calc(20px + env(safe-area-inset-bottom)); /* Отступ под черту iPhone */
+    background: linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 100%);
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    box-sizing: border-box;
+    transition: opacity 0.3s ease;
+    opacity: 1;
+    position: relative;
+    overflow-y: auto; /* Скролл разрешен ТОЛЬКО внутри этого контейнера */
+    -webkit-overflow-scrolling: touch; /* Для плавности на iPhone */
+    touch-action: pan-y; /* Разрешаем вертикальный свайп внутри этого блока */
+}
+
+#faction-screen::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 50% 30%, rgba(255, 0, 0, 0.08) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+#faction-screen > * {
+    position: relative;
+    z-index: 1;
+}
+
+#faction-screen h1 {
+    color: #ffffff;
+    font-size: 48px;
+    font-weight: bold;
+    text-transform: uppercase;
+    text-shadow: 0 0 30px rgba(255, 0, 0, 0.8), 0 0 60px rgba(255, 0, 0, 0.4), 3px 3px 6px rgba(0, 0, 0, 0.9);
+    margin-bottom: 60px;
+    text-align: center;
+    letter-spacing: 4px;
+}
+
+.faction-list {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 20px;
+    width: 100%;
+    max-width: 1200px;
+    margin-bottom: 40px;
+}
+
+.faction-card {
+    flex: 0 0 auto;
+    width: 180px;
+    height: 240px;
+    background: rgba(30, 30, 30, 0.7);
+    backdrop-filter: blur(15px);
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-radius: 16px;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    overflow: hidden;
+    position: relative;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.faction-card[data-team="spartak"] {
+    border-color: rgba(255, 0, 0, 0.5);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), 0 0 20px rgba(255, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.faction-card:active {
+    transform: translateY(-8px) scale(1.05);
+    border-color: rgba(255, 0, 0, 0.8);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7), 0 0 35px rgba(255, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    z-index: 10;
+    background: rgba(40, 40, 40, 0.8);
+}
+
+.faction-card[data-team="spartak"]:active {
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7), 0 0 45px rgba(255, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.faction-card-content {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    box-sizing: border-box;
+}
+
+.faction-card-name {
+    color: white;
+    font-size: 22px;
+    font-weight: bold;
+    text-align: center;
+    text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.back-button {
+    /* Позиционирование и размер */
+    min-width: 140px;
+    width: auto;
+    padding: 12px 30px;
+    margin-top: 20px;
+    margin-bottom: 20px;
+    
+    /* Типографика (как просил пользователь - обычный шрифт) */
+    font-family: 'CustomText', sans-serif !important; 
+    font-size: 18px;
+    font-weight: normal; /* Не жирный, чтобы отличаться от игровых кнопок */
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: rgba(255, 255, 255, 0.7) !important; /* Чуть приглушенный белый */
+    
+    /* Визуал (Стекло) */
+    background: rgba(0, 0, 0, 0.3) !important; /* Темная подложка */
+    backdrop-filter: blur(5px);
+    border: 1px solid rgba(255, 255, 255, 0.2) !important;
+    border-radius: 50px !important; /* Овальная форма (Pill shape) */
+    
+    /* Интерактивность */
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px; /* Отступ для стрелочки */
+    
+    /* Убираем стили menu-button, если они наследуются */
+    box-shadow: none !important;
+}
+
+/* Добавляем стрелочку через CSS */
+.back-button::before {
+    content: '←';
+    font-family: system-ui, sans-serif; /* Для стрелки берем системный шрифт */
+    font-size: 20px;
+    transition: transform 0.3s ease;
+    margin-top: -2px; /* Микро-коррекция высоты */
+}
+
+/* Эффекты при наведении и нажатии */
+.back-button:active,
+.back-button:hover {
+    background: rgba(255, 255, 255, 0.1) !important;
+    border-color: rgba(255, 255, 255, 0.6) !important;
+    color: #ffffff !important;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3) !important;
+}
+
+/* Анимация стрелочки при наведении */
+.back-button:active::before,
+.back-button:hover::before {
+    transform: translateX(-5px);
+}
+
+@media (max-width: 1024px) {
+    .faction-list {
+        gap: 15px;
+    }
+    
+    .faction-card {
+        width: 150px;
+        height: 200px;
+    }
+    
+    .faction-card-name {
+        font-size: 18px;
+    }
+}
+
+@media (max-width: 768px) {
+    #faction-screen h1 {
+        font-size: 32px;
+        margin-bottom: 30px;
+    }
+    
+    .faction-list {
+        gap: 12px;
+    }
+    
+    .faction-card {
+        width: 130px;
+        height: 170px;
+    }
+    
+    .faction-card-name {
+        font-size: 16px;
+    }
+}
+
+@media (max-width: 480px) {
+    #faction-screen h1 {
+        font-size: 24px;
+        margin-bottom: 25px;
+    }
+    
+    .faction-list {
+        gap: 10px;
+    }
+    
+    .faction-card {
+        width: 110px;
+        height: 150px;
+    }
+    
+    .faction-card-name {
+        font-size: 14px;
+    }
+    
+    .back-button {
+        padding: 10px 25px;
+        font-size: 16px;
+        min-width: 120px;
+    }
+}
+
+/* Стили для экрана управления составом */
+#squad-screen {
+    display: none;
+    background: linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 100%) !important;
+    border: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    margin-top: 0 !important;
+    height: 100dvh !important; /* Dynamic Viewport Height */
+    padding: 50px 20px calc(20px + env(safe-area-inset-bottom)) 20px !important; /* 50px сверху дают нужный воздух, снизу с учетом safe-area */
+    width: 100% !important;
+    max-width: 600px; /* Ограничиваем ширину на широких экранах */
+    margin: 0 auto; /* Центрируем на широких экранах */
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    box-sizing: border-box;
+    transition: opacity 0.3s ease;
+    opacity: 1;
+    overflow-y: auto; /* Скролл разрешен ТОЛЬКО внутри этого контейнера */
+    -webkit-overflow-scrolling: touch; /* Для плавности на iPhone */
+    touch-action: pan-y; /* Разрешаем вертикальный свайп внутри этого блока */
+    position: relative; /* Чтобы фон точно перекрывал всё, что под ним */
+    z-index: 1;
+}
+
+#squad-screen::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 50% 30%, rgba(255, 0, 0, 0.08) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+#squad-screen > * {
+    position: relative;
+    z-index: 1;
+}
+
+#squad-screen h1 {
+    color: #ffffff;
+    font-size: 48px;
+    font-weight: bold;
+    text-transform: uppercase;
+    text-shadow: 0 4px 10px rgba(0, 0, 0, 0.8);
+    margin: 0 0 10px 0 !important; /* Убираем отступ сверху, так как теперь отступ задает родительский контейнер */
+    text-align: center;
+    letter-spacing: 4px;
+}
+
+.squad-stats {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 40px;
+    width: 100%;
+    margin-bottom: 10px !important; /* Сокращаем отступ снизу */
+    padding: 0 10px;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+}
+
+.squad-timer-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(0, 0, 0, 0.3);
+    padding: 5px 15px;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.squad-timer-label {
+    color: white;
+    font-size: 16px;
+    font-weight: bold;
+    margin: 0;
+}
+
+#squad-timer {
+    color: #ff0000;
+    font-size: 24px;
+    font-weight: bold;
+    text-shadow: 0 0 10px rgba(255, 0, 0, 0.5);
+    min-width: auto;
+    text-align: center;
+    font-family: 'CustomHeader', sans-serif;
+}
+
+.squad-counters {
+    display: flex;
+    align-items: center;
+    background: rgba(0, 0, 0, 0.3);
+    padding: 8px 15px;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.squad-counters span {
+    color: white;
+    font-size: 16px;
+    font-weight: bold;
+    font-family: 'CustomHeader', sans-serif;
+    margin: 0;
+}
+
+#subs-counter.green {
+    color: #00ff00;
+}
+
+#subs-counter.red {
+    color: #ff0000;
+    font-weight: bold;
+    text-shadow: 0 0 10px rgba(255, 0, 0, 0.8);
+}
+
+#squad-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px !important; /* Уменьшаем gap для более плотного расположения */
+    width: 95% !important; /* Сужаем контейнер, чтобы карты стали меньше */
+    max-width: 1200px;
+    margin: 0 auto 10px auto !important; /* Центрируем и уменьшаем отступ снизу */
+    padding: 0 5px !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    overflow-y: auto;
+    max-height: 80vh;
+}
+
+.squad-card {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 5 / 7;
+    border-radius: 12px;
+    overflow: visible;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.4);
+    position: relative;
+    border: 2px solid rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
+}
+
+.squad-card img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    border-radius: 5px;
+}
+
+.squad-card:active {
+    transform: translateY(-8px) scale(1.05);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.8), 0 4px 15px rgba(255, 0, 0, 0.3);
+    border-color: rgba(255, 255, 255, 0.3);
+}
+
+.squad-card.selected-swap {
+    border: 3px solid #ffffff !important;
+    box-shadow: 0 0 20px rgba(255, 255, 255, 0.8) !important;
+    transform: translateY(-10px) scale(1.05) !important;
+    z-index: 10;
+}
+
+/* Старые анимации удалены - заменены на статичную иконку замены */
+
+/* Стили для заблокированных карт (полученных в результате замены) */
+.squad-card.replaced-card {
+    opacity: 1 !important; /* Контейнер полностью виден */
+    filter: none !important;
+    border-color: rgba(255, 255, 255, 0.3) !important;
+    cursor: default !important;
+    pointer-events: none; /* Блокируем клики */
+    position: relative;
+}
+
+/* Применяем затемнение ТОЛЬКО к картинке внутри */
+.squad-card.replaced-card img {
+    opacity: 0.6; /* Фото игрока тускнеет */
+    filter: grayscale(20%); /* Чуть обесцвечиваем для эффекта "фиксированности" */
+}
+
+.squad-card.replaced-card:active {
+    transform: none !important;
+    box-shadow: none !important;
+}
+
+/* Иконка замены - зеленый кружок со стрелочками */
+.squad-card.replaced-card::after {
+    content: '⇄'; /* Юникод символ стрелочек замены */
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    width: 26px;
+    height: 26px;
+    background: #00cc00; /* Зеленый фон (цвет замены в футболе) */
+    border: 2px solid #ffffff; /* Белая обводка, чтобы отделить от карты */
+    border-radius: 50%; /* Круг */
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: bold;
+    line-height: 1;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    z-index: 20;
+}
+
+/* Стиль для состояния, когда замены кончились (класс на контейнере) */
+#squad-grid.limit-reached .squad-card {
+    opacity: 1 !important;
+    filter: none !important;
+    cursor: default !important;
+}
+
+/* Когда лимит исчерпан, возвращаем яркость картинке */
+#squad-grid.limit-reached .squad-card img {
+    opacity: 1 !important;
+    filter: none !important;
+}
+
+/* При этом убираем возможность кликать/выделять при лимите */
+#squad-grid.limit-reached .squad-card:active {
+    transform: none !important;
+}
+
+@keyframes cardArrival {
+    0% {
+        opacity: 0;
+        transform: scale(0.7) translateY(-30px) rotate(-5deg);
+    }
+    50% {
+        transform: scale(1.12) translateY(-12px) rotate(2deg);
+    }
+    100% {
+        opacity: 1;
+        transform: scale(1) translateY(0) rotate(0deg);
+    }
+}
+
+@keyframes card-arrival {
+    0% {
+        transform: translateY(-300px) rotateY(180deg);
+        opacity: 0;
+    }
+    100% {
+        transform: translateY(0) rotateY(0deg);
+        opacity: 1;
+    }
+}
+
+.card-arrival {
+    animation: card-arrival 0.8s ease-out forwards;
+}
+
+/* Старый стиль для just-arrived удален */
+
+.squad-card .card-power {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    width: 24px;
+    height: 24px;
+    background: linear-gradient(135deg, #ffd700, #ffed4e);
+    border: 2px solid white;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+    font-size: 12px;
+    color: #000;
+    z-index: 5;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.squad-buttons {
+    display: flex;
+    flex-direction: row !important; /* Кнопки строго в одну строку */
+    flex-wrap: nowrap; /* Убираем перенос */
+    gap: 10px; /* Уменьшаем отступ между кнопками */
+    justify-content: center;
+    width: 100%;
+}
+
+.squad-buttons .menu-button {
+    min-width: 0; /* Убираем жесткое ограничение ширины */
+    width: auto;
+    flex: 1; /* Кнопки занимают равное пространство */
+    height: 50px !important; /* Жесткая высота для одинакового размера */
+    min-height: 50px !important;
+    max-height: 50px !important;
+    display: flex !important; /* Для центрирования текста */
+    align-items: center !important; /* Вертикальное центрирование */
+    justify-content: center !important; /* Горизонтальное центрирование */
+    padding: 0 10px !important; /* Убираем вертикальные паддинги, оставляем только боковые */
+    font-size: 14px !important; /* Чуть меньше, чтобы текст влезал лучше */
+    line-height: 1.1 !important;
+    text-align: center !important;
+    font-weight: bold;
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    border-radius: 12px;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), 0 0 15px rgba(255, 0, 0, 0.3);
+}
+
+.squad-buttons .menu-button:active {
+    transform: translateY(-3px) scale(1.03);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.7), 0 0 25px rgba(255, 0, 0, 0.5);
+    border-color: rgba(255, 255, 255, 0.4);
+}
+
+#btn-confirm-subs {
+    /* Базовый стиль (когда нельзя нажать или ничего не выбрано) */
+    background: rgba(255, 255, 255, 0.1) !important;
+    border: 1px solid rgba(255, 255, 255, 0.3) !important;
+    color: rgba(255, 255, 255, 0.5) !important;
+    box-shadow: none !important;
+    transition: all 0.3s ease;
+}
+
+/* Стиль когда кнопка АКТИВНА (можно менять) - переопределяем disabled */
+#btn-confirm-subs:not(:disabled) {
+    background: linear-gradient(135deg, #cc0000, #990000) !important;
+    border: 1px solid #ff4d4d !important;
+    color: #ffffff !important;
+    box-shadow: 0 0 20px rgba(204, 0, 0, 0.6) !important;
+}
+
+#btn-confirm-subs:not(:disabled):active {
+    transform: scale(0.98);
+    box-shadow: 0 0 10px rgba(204, 0, 0, 0.8) !important;
+}
+
+#btn-go-match {
+    background: linear-gradient(135deg, #00ff00, #00cc00);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), 0 0 15px rgba(0, 255, 0, 0.4);
+}
+
+#btn-go-match:active {
+    background: linear-gradient(135deg, #33ff33, #00ff00);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.7), 0 0 30px rgba(0, 255, 0, 0.6);
+}
+
+@keyframes pulse {
+    0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), 0 0 15px rgba(0, 255, 0, 0.4);
+    }
+    50% {
+        transform: scale(1.03);
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7), 0 0 30px rgba(0, 255, 0, 0.7), 0 0 45px rgba(0, 255, 0, 0.4);
+    }
+}
+
+#btn-go-match.pulse {
+    animation: pulse 2s ease-in-out infinite;
+}
+
+.squad-buttons .menu-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    background: linear-gradient(135deg, #666, #555);
+}
+
+@media (max-width: 768px) {
+    #squad-screen {
+        width: 100% !important;
+        height: 100vh !important;
+        padding: 40px 20px calc(20px + env(safe-area-inset-bottom)) 20px !important; /* Добавляем отступ сверху для планшетов */
+        border: none !important;
+        box-shadow: none !important;
+    }
+    
+    #squad-screen h1 {
+        font-size: 32px;
+        margin-top: 0 !important; /* Убираем отступ сверху, так как теперь отступ задает родительский контейнер */
+        margin-bottom: 20px;
+    }
+    
+    .squad-stats {
+        gap: 15px;
+        flex-direction: row;
+        margin-bottom: 15px;
+    }
+    
+    .squad-timer-wrapper,
+    .squad-counters {
+        padding: 5px 10px;
+    }
+    
+    .squad-timer-label,
+    #subs-counter {
+        font-size: 14px;
+    }
+    
+    #squad-timer {
+        font-size: 20px;
+    }
+    
+    #squad-screen h1 {
+        font-size: 28px;
+        margin-bottom: 15px;
+    }
+    
+    #squad-grid {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+    }
+    
+    .squad-card {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 5 / 7;
+    }
+    
+    .squad-buttons {
+        flex-direction: row !important; /* Кнопки всегда в ряд */
+        width: 100%;
+    }
+    
+    .squad-buttons .menu-button {
+        height: 50px !important; /* Жесткая высота для одинакового размера */
+        min-height: 50px !important;
+        max-height: 50px !important;
+        padding: 0 10px !important; /* Убираем вертикальные паддинги */
+        font-size: 14px !important; /* Чуть меньше, чтобы текст влезал лучше */
+    }
+}
+
+@media (max-width: 480px) {
+    #squad-screen {
+        width: 100% !important;
+        padding: 30px 15px calc(20px + env(safe-area-inset-bottom)) 15px !important; /* Добавляем отступ сверху для мобильных */
+        border: none !important;
+        box-shadow: none !important;
+    }
+    
+    #squad-screen h1 {
+        font-size: 24px !important; /* Чуть меньше шрифт для мобильных */
+        margin-top: 0 !important; /* Убираем отступ сверху, так как теперь отступ задает родительский контейнер */
+        margin-bottom: 15px;
+    }
+    
+    .squad-stats {
+        gap: 15px;
+        flex-direction: row;
+        margin-bottom: 15px;
+    }
+    
+    .squad-timer-wrapper,
+    .squad-counters {
+        padding: 5px 10px;
+    }
+    
+    .squad-timer-label,
+    #subs-counter {
+        font-size: 14px;
+    }
+    
+    #squad-timer {
+        font-size: 20px;
+    }
+    
+    #squad-grid {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px !important; /* Уменьшаем gap для более плотного расположения */
+    }
+    
+    .squad-card {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 5 / 7;
+    }
+    
+    .squad-buttons .menu-button {
+        height: 50px !important; /* Жесткая высота для одинакового размера */
+        min-height: 50px !important;
+        max-height: 50px !important;
+        padding: 0 10px !important; /* Убираем вертикальные паддинги */
+        font-size: 14px !important; /* Чуть меньше, чтобы текст влезал лучше */
+    }
+}
+
+/* Стили для экрана коллекции - первый уровень */
+#collection-screen {
+    display: none;
+    width: 100%;
+    height: 100dvh !important; /* Dynamic Viewport Height */
+    padding-bottom: calc(20px + env(safe-area-inset-bottom)); /* Отступ под черту iPhone */
+    background-color: black;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    box-sizing: border-box;
+    transition: opacity 0.3s ease;
+    opacity: 1;
+}
+
+#collection-screen h1 {
+    color: #ff0000;
+    font-size: 42px;
+    font-weight: bold;
+    text-transform: uppercase;
+    text-shadow: 0 0 20px rgba(255, 0, 0, 0.8), 2px 2px 4px rgba(0, 0, 0, 0.9);
+    margin-bottom: 50px;
+    text-align: center;
+    letter-spacing: 3px;
+}
+
+/* Стили для экрана коллекции - второй уровень (карты) */
+#collection-cards-screen {
+    display: none;
+    width: 100%;
+    height: 100vh;
+    background-color: black;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 20px;
+    box-sizing: border-box;
+    transition: opacity 0.3s ease;
+    opacity: 1;
+    overflow-y: auto; /* Скролл разрешен ТОЛЬКО внутри этого контейнера */
+    -webkit-overflow-scrolling: touch; /* Для плавности на iPhone */
+    touch-action: pan-y; /* Разрешаем вертикальный свайп внутри этого блока */
+}
+
+#collection-cards-screen h1 {
+    color: #ff0000;
+    font-size: 36px;
+    font-weight: bold;
+    text-transform: uppercase;
+    text-shadow: 0 0 20px rgba(255, 0, 0, 0.8), 2px 2px 4px rgba(0, 0, 0, 0.9);
+    margin-bottom: 30px;
+    text-align: center;
+    letter-spacing: 2px;
+}
+
+#collection-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 15px;
+    width: 100%;
+    max-width: 1200px;
+    margin-bottom: 30px;
+    padding: 20px;
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 15px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+}
+
+.collection-card {
+    width: 100%;
+    aspect-ratio: 5 / 7;
+    max-width: 140px;
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.4);
+    position: relative;
+    border: 2px solid rgba(255, 255, 255, 0.1);
+}
+
+.collection-card img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    border-radius: 8px;
+}
+
+.collection-card:active {
+    transform: translateY(-8px) scale(1.08);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.8), 0 4px 15px rgba(255, 0, 0, 0.4);
+    border-color: rgba(255, 0, 0, 0.6);
+}
+
+.collection-card .card-power {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 26px;
+    height: 26px;
+    background: linear-gradient(135deg, #ffd700, #ffed4e);
+    border: 2px solid #ffffff;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+    font-size: 12px;
+    color: #000000;
+    z-index: 5;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), 0 0 8px rgba(255, 215, 0, 0.4);
+    font-family: 'CustomHeader', sans-serif;
+    transition: all 0.3s ease;
+}
+
+.collection-card:active .card-power {
+    transform: scale(1.1);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.6), 0 0 12px rgba(255, 215, 0, 0.6);
+}
+
+.collection-card.hero {
+    border: 2px solid #ffd700;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), 0 0 15px rgba(255, 215, 0, 0.4);
+    animation: heroPulseCollection 2s ease-in-out infinite;
+}
+
+@keyframes heroPulseCollection {
+    0%, 100% {
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), 0 0 15px rgba(255, 215, 0, 0.4);
+    }
+    50% {
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), 0 0 25px rgba(255, 215, 0, 0.7), 0 0 35px rgba(255, 215, 0, 0.4);
+    }
+}
+
+/* Анимация прилета карты на поле */
+.card-fly-in {
+    animation: flyInFromTop 0.5s ease-out forwards;
+}
+
+@keyframes flyInFromTop {
+    0% {
+        opacity: 0;
+        transform: translateY(-200px) scale(0.5);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@media (max-width: 768px) {
+    #collection-cards-grid {
+        grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+        gap: 12px;
+    }
+    
+    .collection-card {
+        max-width: 120px;
+    }
+}
+
+@media (max-width: 480px) {
+    #collection-screen h1,
+    #collection-cards-screen h1 {
+        font-size: 28px;
+        margin-bottom: 30px;
+    }
+    
+    #collection-cards-grid {
+        grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+        gap: 10px;
+    }
+    
+    .collection-card {
+        max-width: 100px;
+    }
+}
